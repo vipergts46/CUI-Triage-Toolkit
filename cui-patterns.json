@@ -1,0 +1,131 @@
+{
+  "_comment": "Detection rules for the CUI Triage Toolkit. Edit freely. caseSensitive:true means the regex matches exact case (used for acronyms so 'cui' inside ordinary words is ignored). confidence: High = explicit CUI/legacy marking; Medium = content pattern that suggests CUI but needs human review.",
+
+  "rules": [
+    {
+      "id": "CUI_BANNER",
+      "description": "CUI banner marking with category/dissemination (e.g. CUI//SP-CTI, CUI//BASIC//NOFORN)",
+      "pattern": "CUI//[A-Z0-9/\\-]+",
+      "caseSensitive": true,
+      "confidence": "High"
+    },
+    {
+      "id": "CUI_TOKEN",
+      "description": "Standalone uppercase CUI token (word-boundary anchored)",
+      "pattern": "(?<![A-Za-z0-9])CUI(?![A-Za-z0-9])",
+      "caseSensitive": true,
+      "confidence": "High"
+    },
+    {
+      "id": "CUI_PHRASE",
+      "description": "Phrase 'Controlled Unclassified Information'",
+      "pattern": "CONTROLLED\\s+UNCLASSIFIED\\s+INFORMATION",
+      "caseSensitive": false,
+      "confidence": "High"
+    },
+    {
+      "id": "CUI_CATEGORY_BLOCK",
+      "description": "CUI designation indicator block ('CUI Category:')",
+      "pattern": "CUI\\s+Categor(y|ies)\\s*:",
+      "caseSensitive": false,
+      "confidence": "High"
+    },
+    {
+      "id": "CUI_CONTROLLED_BY",
+      "description": "Designation block line 'Controlled by:'",
+      "pattern": "Controlled\\s+by\\s*:",
+      "caseSensitive": false,
+      "confidence": "Medium"
+    },
+    {
+      "id": "LEGACY_FOUO",
+      "description": "Legacy marking FOUO / For Official Use Only",
+      "pattern": "(?<![A-Za-z0-9])FOUO(?![A-Za-z0-9])|FOR\\s+OFFICIAL\\s+USE\\s+ONLY",
+      "caseSensitive": false,
+      "confidence": "High"
+    },
+    {
+      "id": "LEGACY_SBU_PHRASE",
+      "description": "Legacy marking 'Sensitive But Unclassified'",
+      "pattern": "SENSITIVE\\s+BUT\\s+UNCLASSIFIED",
+      "caseSensitive": false,
+      "confidence": "High"
+    },
+    {
+      "id": "LEGACY_SBU_TOKEN",
+      "description": "Standalone uppercase SBU token",
+      "pattern": "(?<![A-Za-z0-9])SBU(?![A-Za-z0-9])",
+      "caseSensitive": true,
+      "confidence": "Medium"
+    },
+    {
+      "id": "LEGACY_LES",
+      "description": "Legacy marking 'Law Enforcement Sensitive'",
+      "pattern": "LAW\\s+ENFORCEMENT\\s+SENSITIVE",
+      "caseSensitive": false,
+      "confidence": "High"
+    },
+    {
+      "id": "DIST_STATEMENT",
+      "description": "DoD Distribution Statement B through F",
+      "pattern": "DISTRIBUTION\\s+STATEMENT\\s+[B-F](?![A-Za-z0-9])",
+      "caseSensitive": false,
+      "confidence": "High"
+    },
+    {
+      "id": "NOFORN",
+      "description": "NOFORN dissemination control marking",
+      "pattern": "(?<![A-Za-z0-9])NOFORN(?![A-Za-z0-9])",
+      "caseSensitive": true,
+      "confidence": "High"
+    },
+    {
+      "id": "ITAR",
+      "description": "ITAR / International Traffic in Arms Regulations reference",
+      "pattern": "(?<![A-Za-z0-9])ITAR(?![A-Za-z0-9])|INTERNATIONAL\\s+TRAFFIC\\s+IN\\s+ARMS\\s+REGULATIONS",
+      "caseSensitive": false,
+      "confidence": "High"
+    },
+    {
+      "id": "EXPORT_CONTROL",
+      "description": "Export-control language (export controlled, EAR, USML)",
+      "pattern": "EXPORT[\\s\\-]{0,3}CONTROLLED|EXPORT\\s+ADMINISTRATION\\s+REGULATIONS|SUBJECT\\s+TO\\s+(THE\\s+)?EAR(?![A-Za-z0-9])|USML\\s+CATEGORY",
+      "caseSensitive": false,
+      "confidence": "High"
+    },
+    {
+      "id": "DFARS_CUI_CLAUSES",
+      "description": "DFARS safeguarding clauses 252.204-7012/-7019/-7020/-7021",
+      "pattern": "252\\.204-70(12|19|20|21)",
+      "caseSensitive": false,
+      "confidence": "High"
+    },
+    {
+      "id": "CDI_CTI_PHRASE",
+      "description": "'Covered Defense Information' or 'Controlled Technical Information'",
+      "pattern": "COVERED\\s+DEFENSE\\s+INFORMATION|CONTROLLED\\s+TECHNICAL\\s+INFORMATION",
+      "caseSensitive": false,
+      "confidence": "High"
+    },
+    {
+      "id": "DOD_CONTRACT_NUMBER",
+      "description": "DoD contract/order number format (DODAAC + FY + type + serial, e.g. N00014-21-C-1234, FA8650-20-D-5678, W911NF-18-1-0123)",
+      "pattern": "(?<![A-Z0-9])(N00[0-9]{3}|FA[0-9]{4}|W9[0-9A-Z]{4}|W5[0-9A-Z]{4}|SP[0-9A-Z]{4}|M6[0-9]{4}|HQ[0-9]{4}|H9[0-9]{4}|HC[0-9]{4}|F[A-Z0-9]{5})-?[0-9]{2}-?[A-Z0-9]-?[A-Z0-9]{4}(?![A-Z0-9])",
+      "caseSensitive": true,
+      "confidence": "Medium"
+    },
+    {
+      "id": "SSN",
+      "description": "Social Security Number (dashed format, with validity checks)",
+      "pattern": "(?<![0-9\\-])(?!000|666|9[0-9]{2})[0-9]{3}-(?!00)[0-9]{2}-(?!0000)[0-9]{4}(?![0-9\\-])",
+      "caseSensitive": false,
+      "confidence": "Medium"
+    }
+  ],
+
+  "_customerKeywords_comment": "Add program names, contract numbers, project codewords, or customer names specific to this customer's DoD work. Each entry is treated as a case-insensitive literal (not regex) and reported as Medium confidence. Example: [\"Project Nightingale\", \"N00014-21-C-1234\"]",
+  "customerKeywords": [],
+
+  "_filenameKeywords_comment": "For files whose CONTENT cannot be inspected (CAD, archives, unknown binaries), the file NAME and FOLDER PATH are checked against these case-insensitive substrings and reported for manual review.",
+  "filenameKeywords": ["cui", "fouo", "itar", "export control", "controlled unclass", "distribution statement", "noforn"]
+}
