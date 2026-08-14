@@ -92,10 +92,14 @@ Safe to re-run: already-moved files log as `SKIPPED / Source file not found`.
 
 ## Tuning detection — cui-patterns.json
 
-Rules ship in two tiers: **High** (explicit markings: CUI banners and tokens,
-FOUO/SBU/LES, Distribution Statements B–F, NOFORN, ITAR/EAR/export-control
-language, DFARS 252.204-7012/-7019/-7020/-7021, CTI/CDI phrases) and **Medium**
-(DoD contract-number formats, dashed SSNs).
+Rules ship in two tiers: **High** (explicit markings: CUI banners and tokens —
+both the `CUI//` and `CONTROLLED//` banner forms, FOUO/SBU/LES, Distribution
+Statements B–F, NOFORN, ITAR/EAR/export-control language, DFARS
+252.204-7012/-7019/-7020/-7021, CTI/CDI phrases, and registry-category
+vocabulary: CEII, UCNI, NNPI, SSI/49 CFR 1520, PCII, Source Selection/FAR
+3.104, DoD Critical Infrastructure Security Information) and **Medium**
+(DoD contract-number formats, dashed SSNs, Safeguards Information/10 CFR
+73.21, Federal Contract Information/FAR 52.204-21).
 
 Two lists you should customize per customer:
 
@@ -104,9 +108,11 @@ Two lists you should customize per customer:
 - `filenameKeywords` — substrings that flag uninspectable files by name/path
   (boundary-anchored, so `cui` will not match "circuit").
 
-Acronym rules are case-sensitive and word-boundary anchored (`CUI` matches;
-`cui` inside a word doesn't). Short-token hits found only via raw binary
-extraction of legacy files are automatically downgraded to Medium.
+Core acronym rules (CUI, SBU, NOFORN) are case-sensitive and word-boundary
+anchored (`CUI` matches; `cui` inside a word doesn't). Category acronyms
+(CEII, UCNI, NNPI, PCII) match case-insensitively but stay word-boundary
+anchored. All short-token hits found only via raw binary extraction of
+legacy files are automatically downgraded to Medium.
 
 ## Practical notes
 
