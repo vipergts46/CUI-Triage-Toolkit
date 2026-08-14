@@ -120,6 +120,76 @@
       "pattern": "(?<![0-9\\-])(?!000|666|9[0-9]{2})[0-9]{3}-(?!00)[0-9]{2}-(?!0000)[0-9]{4}(?![0-9\\-])",
       "caseSensitive": false,
       "confidence": "Medium"
+    },
+    {
+      "id": "CONTROLLED_BANNER",
+      "description": "CUI banner using the alternate control marking word CONTROLLED (e.g. CONTROLLED//SP-CEII//NOFORN) - permitted by 32 CFR 2002 depending on agency policy",
+      "pattern": "CONTROLLED//[A-Z0-9/\\-]+",
+      "caseSensitive": true,
+      "confidence": "High"
+    },
+    {
+      "id": "CEII",
+      "description": "Critical Energy/Electric Infrastructure Information (CEII)",
+      "pattern": "CRITICAL\\s+(ENERGY|ELECTRIC)\\s+INFRASTRUCTURE\\s+INFORMATION|(?<![A-Za-z0-9])CEII(?![A-Za-z0-9])",
+      "caseSensitive": false,
+      "confidence": "High"
+    },
+    {
+      "id": "SOURCE_SELECTION",
+      "description": "Source selection information / source selection sensitive (FAR 3.104)",
+      "pattern": "SOURCE\\s+SELECTION\\s+(INFORMATION|SENSITIVE|DATA)|FAR\\s+3\\.104",
+      "caseSensitive": false,
+      "confidence": "High"
+    },
+    {
+      "id": "UCNI",
+      "description": "Unclassified Controlled Nuclear Information (DOE/DoD UCNI)",
+      "pattern": "UNCLASSIFIED\\s+CONTROLLED\\s+NUCLEAR\\s+INFORMATION|(?<![A-Za-z0-9])UCNI(?![A-Za-z0-9])",
+      "caseSensitive": false,
+      "confidence": "High"
+    },
+    {
+      "id": "NNPI",
+      "description": "Naval Nuclear Propulsion Information",
+      "pattern": "NAVAL\\s+NUCLEAR\\s+PROPULSION\\s+INFORMATION|(?<![A-Za-z0-9])NNPI(?![A-Za-z0-9])",
+      "caseSensitive": false,
+      "confidence": "High"
+    },
+    {
+      "id": "SSI_PHRASE",
+      "description": "Sensitive Security Information (TSA/DOT, 49 CFR 1520)",
+      "pattern": "SENSITIVE\\s+SECURITY\\s+INFORMATION|49\\s+CFR\\s+(PARTS?\\s+)?1520",
+      "caseSensitive": false,
+      "confidence": "High"
+    },
+    {
+      "id": "PCII",
+      "description": "Protected Critical Infrastructure Information (DHS PCII program)",
+      "pattern": "PROTECTED\\s+CRITICAL\\s+INFRASTRUCTURE\\s+INFORMATION|(?<![A-Za-z0-9])PCII(?![A-Za-z0-9])",
+      "caseSensitive": false,
+      "confidence": "High"
+    },
+    {
+      "id": "DOD_CISI_PHRASE",
+      "description": "DoD Critical Infrastructure Security Information",
+      "pattern": "CRITICAL\\s+INFRASTRUCTURE\\s+SECURITY\\s+INFORMATION",
+      "caseSensitive": false,
+      "confidence": "High"
+    },
+    {
+      "id": "SAFEGUARDS_INFORMATION",
+      "description": "Nuclear Safeguards Information (10 CFR 73.21)",
+      "pattern": "SAFEGUARDS\\s+INFORMATION|10\\s+CFR\\s+73\\.21",
+      "caseSensitive": false,
+      "confidence": "Medium"
+    },
+    {
+      "id": "FCI_PHRASE",
+      "description": "Federal Contract Information (FAR 52.204-21, CMMC Level 1 scope)",
+      "pattern": "FEDERAL\\s+CONTRACT\\s+INFORMATION|52\\.204-21",
+      "caseSensitive": false,
+      "confidence": "Medium"
     }
   ],
 

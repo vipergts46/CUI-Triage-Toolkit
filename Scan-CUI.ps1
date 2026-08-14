@@ -13,6 +13,8 @@
         cui-scan-report.csv        - flagged files (fill in the Action column)
         cui-scan-notinspected.csv  - files whose content could not be inspected
         cui-scan-errors.csv        - files that errored during scanning
+        cui-scan-access.csv        - ACL dump per directory holding flagged files
+        cui-scan-encryption.csv    - volume/share encryption status per location
         cui-scan-summary.txt       - run summary
         cui-scan-scanned.log       - internal list of processed files (enables -Resume)
 
@@ -47,7 +49,13 @@ param(
 
     [switch]$SkipOcr,
 
-    [switch]$Resume
+    [switch]$Resume,
+
+    [switch]$NoSnippets,
+
+    [switch]$SkipAcl,
+
+    [switch]$SkipEncryptionCheck
 )
 
 Set-StrictMode -Version 2
@@ -151,7 +159,7 @@ foreach ($kw in $fnameKw) {
 
 # Short-acronym rules whose High confidence is downgraded when the text came
 # from raw binary string extraction (random bytes can look like short tokens).
-$TokenRuleIds = @('CUI_TOKEN', 'LEGACY_SBU_TOKEN', 'NOFORN')
+$TokenRuleIds = @('CUI_TOKEN', 'LEGACY_SBU_TOKEN', 'NOFORN', 'CEII', 'UCNI', 'NNPI', 'PCII')
 
 # --------------------------------------------------------------------------- #
 #  File-type categories
@@ -295,6 +303,14 @@ function Protect-CsvCell {
     return $s
 }
 
+function Hide-SensitiveText {
+    # Mask SSN-format numbers (keep last 4) so the report CSV never carries raw
+    # PII. The snippet still proves the hit; the full value stays in the file.
+    param([string]$s)
+    if (-not $s) { return $s }
+    return ($s -replace '(?<![0-9\-])[0-9]{3}-[0-9]{2}-([0-9]{4})(?![0-9\-])', '***-**-$1')
+}
+
 function Get-Snippet {
     param([string]$Text, [System.Text.RegularExpressions.Match]$Match, [int]$Context = 60)
     $start = [Math]::Max(0, $Match.Index - $Context)
@@ -303,7 +319,7 @@ function Get-Snippet {
     $snip  = $snip -replace '[\r\n\t\x00-\x1F]+', ' '
     $snip  = ($snip -replace '\s{2,}', ' ').Trim()
     if ($snip.Length -gt 220) { $snip = $snip.Substring(0, 220) }
-    return $snip
+    return (Hide-SensitiveText $snip)
 }
 
 function Test-CuiText {
@@ -335,10 +351,16 @@ function Test-CuiText {
         }
     }
     $shown = @($hits | Select-Object -First 4)
+    $snippetText = (($shown | ForEach-Object { "[$($_.Id)] $($_.Snippet)" }) -join ' || ')
+    if ($NoSnippets) {
+        # Rule IDs alone still drive review; no file content leaves the share.
+        $snippetText = '(content snippets disabled by -NoSnippets) matched: ' +
+                       ((($shown | ForEach-Object { $_.Id }) | Select-Object -Unique) -join ', ')
+    }
     return @{
         Rules      = (($hits | ForEach-Object { $_.Id }) | Select-Object -Unique) -join '; '
         Confidence = $confidence
-        Snippets   = (($shown | ForEach-Object { "[$($_.Id)] $($_.Snippet)" }) -join ' || ')
+        Snippets   = $snippetText
     }
 }
 
@@ -349,6 +371,146 @@ function Test-FileNameKeywords {
         if ($m.Success) { return $m.Value }
     }
     return $null
+}
+
+# --------------------------------------------------------------------------- #
+#  Access evidence  (800-171: 3.1.1, 3.1.2, 3.1.5, 3.1.22, 3.8.2)
+# --------------------------------------------------------------------------- #
+# Principals whose presence on a CUI location is a least-privilege finding.
+$BroadPrincipalPatterns = @(
+    '^Everyone$',
+    '^NT AUTHORITY\\Authenticated Users$',
+    '^NT AUTHORITY\\ANONYMOUS LOGON$',
+    '^NT AUTHORITY\\INTERACTIVE$',
+    '^BUILTIN\\Users$',
+    '^BUILTIN\\Guests$',
+    '\\Domain Users$',
+    '\\Domain Computers$',
+    '\\Domain Guests$'
+)
+$script:AclCache = @{}
+
+function Test-BroadPrincipal {
+    param([string]$Identity)
+    foreach ($p in $BroadPrincipalPatterns) {
+        if ($Identity -match $p) { return $true }
+    }
+    return $false
+}
+
+function Get-DirBroadAccess {
+    # Reads the ACL of the directory holding a flagged file, appends every ACE
+    # to cui-scan-access.csv (the access-roster artifact), and returns a short
+    # summary of broad-principal grants for the report row. Cached per directory
+    # so a share with thousands of hits costs one Get-Acl per folder.
+    param([string]$FilePath)
+    $dir = Split-Path -Parent $FilePath
+    if (-not $dir) { return '' }
+    if ($script:AclCache.ContainsKey($dir)) { return $script:AclCache[$dir] }
+
+    $summary = ''
+    try {
+        $acl = Get-Acl -LiteralPath $dir -ErrorAction Stop
+        $broad = @()
+        foreach ($ace in $acl.Access) {
+            $ident = [string]$ace.IdentityReference
+            $isBroad = Test-BroadPrincipal -Identity $ident
+            if ($isBroad -and $ace.AccessControlType -eq 'Allow') {
+                $broad += "$ident ($($ace.FileSystemRights))"
+            }
+            [pscustomobject]@{
+                Directory      = $dir
+                Identity       = Protect-CsvCell $ident
+                Rights         = [string]$ace.FileSystemRights
+                Type           = [string]$ace.AccessControlType
+                Inherited      = $ace.IsInherited
+                BroadPrincipal = $isBroad
+                Owner          = Protect-CsvCell ([string]$acl.Owner)
+            } | Export-Csv -LiteralPath $script:AccessCsv -Append -NoTypeInformation -Encoding UTF8 -Force
+        }
+        if ($broad.Count -gt 0) { $summary = ($broad | Select-Object -Unique) -join '; ' }
+    }
+    catch {
+        $summary = "ACL read failed: $($_.Exception.Message)"
+    }
+    $script:AclCache[$dir] = $summary
+    return $summary
+}
+
+# --------------------------------------------------------------------------- #
+#  Encryption-at-rest evidence  (800-171: 3.13.16)
+# --------------------------------------------------------------------------- #
+$script:EncCache = @{}
+
+function Get-VolumeRoot {
+    # 'C:\dir\f.txt' -> 'C:'   '\\fs01\share\dir\f.txt' -> '\\fs01\share'
+    param([string]$Path)
+    $p = $Path
+    if ($p.StartsWith('\\?\UNC\')) { $p = '\\' + $p.Substring(8) }
+    elseif ($p.StartsWith('\\?\')) { $p = $p.Substring(4) }
+    if ($p.StartsWith('\\')) {
+        $parts = @($p.TrimStart('\') -split '\\' | Where-Object { $_ -ne '' })
+        if ($parts.Count -ge 2) { return '\\' + $parts[0] + '\' + $parts[1] }
+        return $p
+    }
+    if ($p -match '^([A-Za-z]:)') { return $Matches[1].ToUpperInvariant() }
+    return ''
+}
+
+function Get-VolumeEncryptionStatus {
+    # Best-effort BitLocker posture for the volume holding a flagged file.
+    # Remote shares cannot be probed from here - that becomes the manual
+    # verification item for 3.13.16 rather than a silent gap.
+    param([string]$FilePath)
+    $root = Get-VolumeRoot -Path $FilePath
+    if (-not $root) { return 'Unknown (volume root not determined)' }
+    if ($script:EncCache.ContainsKey($root)) { return $script:EncCache[$root] }
+
+    $status = 'Unknown'
+    if ($root.StartsWith('\\')) {
+        $status = 'Unknown (remote share - verify volume encryption on the file server)'
+    }
+    else {
+        try {
+            $bl = Get-BitLockerVolume -MountPoint $root -ErrorAction Stop
+            $prot = [string]$bl.ProtectionStatus
+            $vs   = [string]$bl.VolumeStatus
+            $pct  = [string]$bl.EncryptionPercentage
+            $status = "ProtectionStatus=$prot; VolumeStatus=$vs; Encrypted=$pct%"
+        }
+        catch {
+            # No BitLocker module (client SKUs / Server core without the feature)
+            # or not elevated - fall back to manage-bde text output.
+            try {
+                $raw = (& manage-bde -status $root 2>&1 | Out-String)
+                if ($LASTEXITCODE -eq 0 -and $raw -match 'Protection\s+Status:\s*(.+)') {
+                    $ps = $Matches[1].Trim()
+                    $cs = 'Unknown'
+                    if ($raw -match 'Conversion\s+Status:\s*(.+)') { $cs = $Matches[1].Trim() }
+                    $status = "ProtectionStatus=$ps; ConversionStatus=$cs"
+                }
+                else {
+                    $status = 'Unknown (BitLocker status unavailable - re-run elevated on this host)'
+                }
+            }
+            catch {
+                $status = 'Unknown (BitLocker status unavailable - re-run elevated on this host)'
+            }
+        }
+    }
+    $script:EncCache[$root] = $status
+    return $status
+}
+
+function Get-EvidenceForFlaggedFile {
+    # One call site for both evidence probes, so the two report-emit branches
+    # stay in sync.
+    param([string]$FilePath)
+    $broad = ''
+    $enc   = ''
+    if (-not $SkipAcl)             { $broad = Get-DirBroadAccess -FilePath $FilePath }
+    if (-not $SkipEncryptionCheck) { $enc   = Get-VolumeEncryptionStatus -FilePath $FilePath }
+    return @{ BroadAccess = $broad; VolumeEncryption = $enc }
 }
 
 # --------------------------------------------------------------------------- #
@@ -397,6 +559,8 @@ $NotInspCsv    = Join-Path $ReportDir 'cui-scan-notinspected.csv'
 $ErrorsCsv     = Join-Path $ReportDir 'cui-scan-errors.csv'
 $ScannedLog    = Join-Path $ReportDir 'cui-scan-scanned.log'
 $SummaryTxt    = Join-Path $ReportDir 'cui-scan-summary.txt'
+$script:AccessCsv = Join-Path $ReportDir 'cui-scan-access.csv'
+$EncCsv           = Join-Path $ReportDir 'cui-scan-encryption.csv'
 
 $AlreadyScanned = New-Object 'System.Collections.Generic.HashSet[string]'
 if (Test-Path -LiteralPath $ReportCsv) {
@@ -405,6 +569,19 @@ if (Test-Path -LiteralPath $ReportCsv) {
     }
     if (Test-Path -LiteralPath $ScannedLog) {
         foreach ($line in [System.IO.File]::ReadLines($ScannedLog)) { [void]$AlreadyScanned.Add($line) }
+    }
+    # Preload the ACL cache so a resumed run does not re-dump ACEs for
+    # directories already recorded in cui-scan-access.csv.
+    if (Test-Path -LiteralPath $script:AccessCsv) {
+        try {
+            foreach ($g in (Import-Csv -LiteralPath $script:AccessCsv | Group-Object Directory)) {
+                $b = @($g.Group | Where-Object { $_.BroadPrincipal -eq 'True' -and $_.Type -eq 'Allow' } |
+                       ForEach-Object { "$($_.Identity) ($($_.Rights))" } | Select-Object -Unique)
+                $script:AclCache[$g.Name] = ($b -join '; ')
+            }
+            Write-Host "Resuming: $($script:AclCache.Count) directories already ACL-mapped." -ForegroundColor Yellow
+        }
+        catch { Write-Warning "Could not preload $($script:AccessCsv): $($_.Exception.Message)" }
     }
     Write-Host "Resuming: $($AlreadyScanned.Count) files already processed." -ForegroundColor Yellow
 }
@@ -482,6 +659,7 @@ foreach ($filePath in $AllFiles) {
 
             # A keyword hit in the NAME of an uninspectable file still goes to the main report
             if ($fnameHit) {
+                $ev = Get-EvidenceForFlaggedFile -FilePath $filePath
                 [pscustomobject]@{
                     FilePath         = $filePath
                     Extension        = $ext
@@ -492,8 +670,10 @@ foreach ($filePath in $AllFiles) {
                     Confidence       = 'Medium'
                     MatchSnippet     = Protect-CsvCell "[FILENAME_KEYWORD] '$fnameHit' in path: $relPath"
                     ExtractionMethod = 'FilenameOnly'
+                    BroadAccess      = Protect-CsvCell $ev.BroadAccess
+                    VolumeEncryption = Protect-CsvCell $ev.VolumeEncryption
                     Action           = ''
-                } | Export-Csv -LiteralPath $ReportCsv -Append -NoTypeInformation -Encoding UTF8
+                } | Export-Csv -LiteralPath $ReportCsv -Append -NoTypeInformation -Encoding UTF8 -Force
                 $stats.Flagged++
             }
             Add-Content -LiteralPath $ScannedLog -Value $filePath
@@ -559,6 +739,7 @@ foreach ($filePath in $AllFiles) {
         }
 
         if ($result) {
+            $ev = Get-EvidenceForFlaggedFile -FilePath $filePath
             [pscustomobject]@{
                 FilePath         = $filePath
                 Extension        = $ext
@@ -569,8 +750,10 @@ foreach ($filePath in $AllFiles) {
                 Confidence       = $result.Confidence
                 MatchSnippet     = Protect-CsvCell $result.Snippets
                 ExtractionMethod = $method
+                BroadAccess      = Protect-CsvCell $ev.BroadAccess
+                VolumeEncryption = Protect-CsvCell $ev.VolumeEncryption
                 Action           = ''
-            } | Export-Csv -LiteralPath $ReportCsv -Append -NoTypeInformation -Encoding UTF8
+            } | Export-Csv -LiteralPath $ReportCsv -Append -NoTypeInformation -Encoding UTF8 -Force
             $stats.Flagged++
         }
         $stats.Scanned++
@@ -589,6 +772,19 @@ Write-Progress -Activity 'Scanning for CUI' -Completed
 $sw.Stop()
 Remove-Item -LiteralPath $script:TempDir -Recurse -Force -ErrorAction SilentlyContinue
 
+# Encryption posture: one row per volume/share root that held flagged files.
+# Rewritten fresh each run (the cache is authoritative for this run).
+if ($script:EncCache.Count -gt 0) {
+    $encRows = foreach ($k in ($script:EncCache.Keys | Sort-Object)) {
+        [pscustomobject]@{
+            VolumeRoot       = Protect-CsvCell $k
+            EncryptionStatus = Protect-CsvCell $script:EncCache[$k]
+            NeedsManualCheck = ([string]$script:EncCache[$k]).StartsWith('Unknown')
+        }
+    }
+    $encRows | Export-Csv -LiteralPath $EncCsv -NoTypeInformation -Encoding UTF8 -Force
+}
+
 # --------------------------------------------------------------------------- #
 #  Summary
 # --------------------------------------------------------------------------- #
@@ -605,9 +801,16 @@ Not inspected     : $($stats.NotInspected)   -> $NotInspCsv
 Errors            : $($stats.Errors)   -> $ErrorsCsv
 Skipped (resume)  : $($stats.Skipped)
 
+Evidence artifacts
+------------------
+Directories ACL-mapped : $($script:AclCache.Count)   -> $script:AccessCsv
+Volumes/shares checked : $($script:EncCache.Count)   -> $EncCsv
+Broad-access findings  : $(@($script:AclCache.Values | Where-Object { $_ -and -not $_.StartsWith('ACL read failed') }).Count) directories with Everyone / Domain Users / Authenticated Users grants
+
 NEXT STEP: open cui-scan-report.csv in Excel, review each row, and put
 MOVE or KEEP in the Action column. Then run Move-CUI.ps1 with the reviewed CSV.
 Also skim cui-scan-notinspected.csv - those files were NOT content-checked.
+The report directory contains CUI-derived content - protect it accordingly.
 "@
 Set-Content -LiteralPath $SummaryTxt -Value $summary -Encoding UTF8
 Write-Host $summary -ForegroundColor Green
