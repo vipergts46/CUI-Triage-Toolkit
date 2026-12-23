@@ -143,3 +143,8 @@ legacy files are automatically downgraded to Medium.
 
 If `tools\` is removed, the scripts degrade gracefully: PDFs fall back to binary
 string extraction and OCR-dependent files are listed for manual review.
+
+## Also in this repo
+
+**[CMMC-Artifact-Hash](CMMC-Artifact-Hash/)** — a corrected copy of the DoD CMMC
+artifact hashing script. Requires PowerShell 7. See its own `README.txt`.
